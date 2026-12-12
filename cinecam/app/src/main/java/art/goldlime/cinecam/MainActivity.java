@@ -1,5 +1,11 @@
 package art.goldlime.cinecam;
 import android.Manifest;
+import android.content.ContentValues;
+import android.net.Uri;
+import android.provider.MediaStore;
+import android.os.Environment;
+import java.io.FileInputStream;
+import java.io.OutputStream;
 import android.app.Activity;
 import android.content.pm.PackageManager;
 import android.graphics.SurfaceTexture;
@@ -92,8 +98,38 @@ public class MainActivity extends Activity {
   recording=false;boolean ok=true;
   try{if(session!=null)session.stopRepeating();}catch(Exception ignored){}
   try{recorder.stop();}catch(Exception e){ok=false;if(file!=null)file.delete();}
-  String result=ok?"Saved: "+file.getAbsolutePath():"Recording failed";
-  close();msg(result+"\nVerify actual FPS with ffprobe.");
+  close();
+  if(!ok){msg("Recording failed");return;}
+  try{
+    String dest=exportToMovies(file);
+    msg("Saved in Gallery: "+dest+"\nCheck Movies > CineCam Goldlime.");
+  }catch(Exception e){
+    msg("Gallery export failed: "+e.getMessage()+"\nOriginal recording preserved: "+file.getAbsolutePath());
+  }
+ }
+ String exportToMovies(File source) throws Exception {
+  if(Build.VERSION.SDK_INT<29)throw new IllegalStateException("Android 10+ required for Gallery export");
+  ContentValues values=new ContentValues();
+  values.put(MediaStore.Video.Media.DISPLAY_NAME,source.getName());
+  values.put(MediaStore.Video.Media.MIME_TYPE,"video/mp4");
+  values.put(MediaStore.Video.Media.RELATIVE_PATH,Environment.DIRECTORY_MOVIES+"/CineCam Goldlime");
+  values.put(MediaStore.Video.Media.IS_PENDING,1);
+  Uri target=getContentResolver().insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,values);
+  if(target==null)throw new IllegalStateException("MediaStore refused insert");
+  try {
+    try(FileInputStream input=new FileInputStream(source);
+        OutputStream out=getContentResolver().openOutputStream(target)){
+      if(out==null)throw new IllegalStateException("Unable to open destination");
+      byte[] buffer=new byte[65536];int n;
+      while((n=input.read(buffer))!=-1)out.write(buffer,0,n);
+      out.flush();
+    }
+    ContentValues ready=new ContentValues();
+    ready.put(MediaStore.Video.Media.IS_PENDING,0);
+    getContentResolver().update(target,ready,null,null);
+    source.delete();
+  }catch(Exception ex){getContentResolver().delete(target,null,null);throw ex;}
+  return "Movies/CineCam Goldlime/"+source.getName();
  }
  void close(){
   try{if(session!=null)session.close();}catch(Exception ignored){}session=null;
